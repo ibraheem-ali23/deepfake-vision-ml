@@ -184,6 +184,21 @@ detection:
       box_batch_size_per_image: 128
 
 # ----------------------------------------------------------------------------
+# Phase 4 - unified inference (src/pipeline/inference.py) and the Streamlit demo
+# ----------------------------------------------------------------------------
+inference:
+  default_detector: yolo          # yolo | faster_rcnn
+  default_classifier: cnn_bilstm  # cnn_only | cnn_bilstm | cnn_bigru
+  output_dir: runs/inference      # per-analysis folders (annotated video, result.json, frames.csv)
+  face_fallback: true             # classical face detector if the chosen detector finds no face
+  match_training_jpeg: true       # JPEG round-trip crops like the training crops on disk
+  gradcam_alpha: 0.55             # peak heatmap opacity on the face crops
+  max_video_height: 480           # annotated video is downscaled to this height
+  max_video_frames: 1800          # longer videos are rendered with a frame stride
+  video_codec: VP80               # VP80 -> .webm (plays in browsers); falls back to mp4v -> .mp4
+  low_confidence: 0.65            # verdicts below this confidence are flagged as uncertain
+
+# ----------------------------------------------------------------------------
 # Smoke test: tiny synthetic dataset, isolated under data/smoke so it can
 # never mix with real data.
 # ----------------------------------------------------------------------------
