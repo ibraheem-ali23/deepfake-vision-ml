@@ -75,6 +75,12 @@ preprocessing:
     gaussian_blur_p: 0.1
     random_erasing_p: 0.0
 
+forensics:
+  ela_quality: 90                 # JPEG quality used for the ELA re-compression
+  srm_kernel: square3x3           # square3x3 | second_order | first_order
+  srm_truncate: null              # clip |residual| at this value (SRM-style); null = no clipping
+  samples_per_class: 4            # crops per class in the forensics figure
+
 models:
   cnn:
     backbone: efficientnet_b0     # efficientnet_b0 | resnet18 | resnet50

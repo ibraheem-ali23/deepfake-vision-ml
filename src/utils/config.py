@@ -73,9 +73,20 @@ class ProjectPaths:
     detection_coco: Path
     weights: Path
     face_detector_weights: Path
+    checkpoints: Path
+    runs: Path
     reports: Path
     figures: Path
     metrics: Path
+
+    def outputs(self, smoke_test: bool) -> tuple[Path, Path, Path]:
+        """(checkpoints, metrics, figures) dirs; smoke runs go into a ``smoke``
+        sub-folder so they can never overwrite results from real training."""
+        sub = "smoke" if smoke_test else ""
+        dirs = tuple((d / sub) if sub else d for d in (self.checkpoints, self.metrics, self.figures))
+        for d in dirs:
+            d.mkdir(parents=True, exist_ok=True)
+        return dirs  # type: ignore[return-value]
 
     def frames_manifest(self) -> Path:
         return self.frames / "manifest.json"
@@ -101,6 +112,8 @@ def get_paths(cfg: Mapping, root: Path = PROJECT_ROOT) -> ProjectPaths:
         detection_coco=_resolve(p["detection_coco"], data_root),
         weights=_resolve(p["weights"], root),
         face_detector_weights=_resolve(p["face_detector_weights"], root),
+        checkpoints=_resolve(p.get("checkpoints", "checkpoints"), root),
+        runs=_resolve(p.get("runs", "runs"), root),
         reports=_resolve(p["reports"], root),
         figures=_resolve(p["figures"], root),
         metrics=_resolve(p["metrics"], root),
