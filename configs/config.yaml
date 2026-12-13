@@ -23,6 +23,8 @@ paths:
   # --- relative to project root ---
   weights: models/weights
   face_detector_weights: models/weights/face_detector
+  checkpoints: checkpoints        # trained models (smoke runs go to checkpoints/smoke)
+  runs: runs                      # Ultralytics run folders
   reports: reports
   figures: reports/figures
   metrics: reports/metrics
@@ -109,16 +111,56 @@ training:
   mixed_precision: true           # ignored on CPU
 
 detection:
+  # Both detectors are scored by the same evaluator (src/detection/evaluation.py)
+  # on the same COCO ground truth, so the numbers are directly comparable.
+  eval_split: test
+  conf_threshold: 0.5             # operating point for Precision / Recall / F1 / mean IoU
+  iou_threshold: 0.5              # TP if IoU >= this (and class matches)
+  fps_warmup: 5                   # untimed warm-up inferences before measuring FPS
+  num_vis_samples: 6              # test images drawn in the comparison figure
   yolo:
-    model: yolov8n.pt
+    model: yolov8n.pt             # pretrained checkpoint (yolov8n/s/m.pt) or an architecture yaml
     imgsz: 640
     epochs: 50
     batch: 16
+    patience: 15                  # early stopping on val fitness
+    optimizer: auto
+    lr0: 0.01
+    weight_decay: 0.0005
+    amp: true                     # mixed precision on CUDA
+    workers: 4
+    cache: false
   faster_rcnn:
-    backbone: fasterrcnn_resnet50_fpn_v2
+    arch: fasterrcnn_mobilenet_v3_large_fpn   # or fasterrcnn_resnet50_fpn_v2
+    pretrained: true              # COCO-pretrained detector weights (head replaced for 2 classes)
+    min_size: 640                 # shorter image side fed to the network
+    max_size: 1024
     epochs: 20
     batch_size: 4
-    lr: 0.005
+    lr: 0.01
+    momentum: 0.9
+    weight_decay: 0.0005
+    warmup_iters: 100
+    amp: true                     # mixed precision on CUDA
+    grad_clip_norm: 10.0
+    patience: 5                   # early stopping on val mAP@0.5
+    model_kwargs: {}              # extra torchvision kwargs, e.g. rpn_post_nms_top_n_test
+  # Overrides for --smoke-test: CPU-safe, randomly initialised (no weight downloads)
+  smoke:
+    device: cpu
+    epochs: 1
+    batch: 2
+    imgsz: 320
+    pretrained: false
+    yolo_model: yolov8n.yaml
+    workers: 0
+    # fewer RPN proposals keep the Faster R-CNN box head affordable on a laptop CPU
+    faster_rcnn_model_kwargs:
+      rpn_pre_nms_top_n_train: 300
+      rpn_post_nms_top_n_train: 300
+      rpn_pre_nms_top_n_test: 150
+      rpn_post_nms_top_n_test: 150
+      box_batch_size_per_image: 128
 
 # ----------------------------------------------------------------------------
 # Smoke test: tiny synthetic dataset, isolated under data/smoke so it can
