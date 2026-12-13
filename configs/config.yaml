@@ -87,16 +87,20 @@ forensics:
   samples_per_class: 4            # crops per class in the forensics figure
 
 models:
+  # All three ablation models share this backbone and head so only the temporal
+  # module differs: cnn_only (mean pooling) | cnn_bilstm | cnn_bigru
   cnn:
-    backbone: efficientnet_b0     # efficientnet_b0 | resnet18 | resnet50
-    pretrained: true
-    freeze_backbone_epochs: 1
-    feature_dim: 1280
+    backbone: efficientnet_b0     # efficientnet_b0 | resnext50_32x4d
+    pretrained: true              # ImageNet weights (downloaded on first use)
+    trainable_blocks: 3           # partial fine-tuning: last N backbone stages trainable (-1 = all)
+    freeze_backbone_epochs: 1     # head-only warm-up epochs before unfreezing those stages
+    feature_dropout: 0.2          # dropout on per-frame CNN features
   rnn:
     hidden_size: 256
     num_layers: 2
     bidirectional: true
-    dropout: 0.3
+    dropout: 0.3                  # between stacked RNN layers
+    attention_dim: 128            # temporal attention pooling
   head:
     hidden_dims: [256, 64]
     dropout: 0.5
