@@ -22,10 +22,10 @@ src/data/                  Phase 1: split, frame extraction, auto-labelling, dat
 src/detection/             YOLOv8 + Faster R-CNN training, shared evaluator, comparison
 src/models/architectures.py  cnn_only / cnn_bilstm / cnn_bigru on a shared backbone
 src/training/              classifier training, metrics, ablation evaluation
-src/explainability/        Grad-CAM
-src/pipeline/              end-to-end runners (run_data_pipeline.py)
+src/explainability/        Grad-CAM on the final conv block, facial-region attribution
+src/pipeline/              data pipeline runner, unified DeepfakeAnalyzer (inference.py)
 src/utils/                 config, seeding/device, Windows-safe IO
-app/                       Streamlit demo
+app/streamlit_app.py       Streamlit dashboard
 notebooks/  docs/  tests/  reports/{figures,metrics}/
 ```
 
@@ -100,3 +100,19 @@ fine-tuning), the MLP head and the training recipe; only the temporal module
 differs. The evaluation writes the ablation table, training curves, confusion
 matrices and a combined ROC plot.
 Details: [docs/phase3_temporal_ablation.md](docs/phase3_temporal_ablation.md).
+
+## Phase 4 — Grad-CAM, unified inference and the Streamlit dashboard
+
+```powershell
+python -m src.pipeline.inference data/smoke/raw/fake/synthetic_fake_000.mp4 --smoke-test
+python -m src.explainability.gradcam --model cnn_bilstm --smoke-test
+streamlit run app/streamlit_app.py
+```
+
+`DeepfakeAnalyzer` (`src/pipeline/inference.py`) takes a video path and runs
+frame sampling, face detection (YOLOv8 or Faster R-CNN), the temporal
+classifier, Grad-CAM and ELA. It returns the verdict with its confidence,
+per-frame scores, and an annotated video with the face box, a verdict badge and
+a Grad-CAM side panel. The dashboard wraps it and adds a "Model Benchmarks" tab
+with the detector comparison and ablation results from `reports/`.
+Details: [docs/phase4_explainability_demo.md](docs/phase4_explainability_demo.md).
