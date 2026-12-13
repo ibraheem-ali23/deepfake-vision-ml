@@ -18,7 +18,8 @@ src/data/                  Phase 1: split, frame extraction, auto-labelling, dat
   auto_labeler.py          224x224 face sequences + YOLO + COCO annotations
   transforms.py            temporally consistent augmentations (torchvision v2)
   dataset.py               FaceSequenceDataset (sequence / frame mode) + DataLoaders
-src/detection/             YOLOv8 + Faster R-CNN training (Phase 2)
+  forensics.py             Error Level Analysis + SRM high-pass residuals
+src/detection/             YOLOv8 + Faster R-CNN training, shared evaluator, comparison
 src/models/                CNN, Bi-LSTM, Bi-GRU, dense heads (Phase 3)
 src/training/              training loops, metrics, ablations
 src/explainability/        Grad-CAM
@@ -70,3 +71,17 @@ Tests: `python -m pytest -q`
   every model is evaluated on exactly the same held-out videos.
 
 See [docs/phase1_data_pipeline.md](docs/phase1_data_pipeline.md) for output formats.
+
+## Phase 2 — YOLOv8 vs Faster R-CNN, image forensics
+
+```powershell
+python -m src.detection.train_yolo --smoke-test
+python -m src.detection.train_faster_rcnn --smoke-test
+python -m src.detection.compare_detectors --smoke-test
+python -m src.data.forensics --smoke-test
+```
+
+Drop `--smoke-test` for full GPU training (COCO-pretrained weights, AMP). Both
+detectors are scored by one shared evaluator on the same test split; results go
+to `reports/metrics/` and `reports/figures/`, weights to `checkpoints/`.
+Details: [docs/phase2_detection.md](docs/phase2_detection.md).
