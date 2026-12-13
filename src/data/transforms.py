@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Mapping
 
+import cv2
+import numpy as np
 import torch
 from torchvision.transforms import v2
 
@@ -65,3 +67,11 @@ def denormalize(x: torch.Tensor, cfg: Mapping) -> torch.Tensor:
     mean = torch.tensor(pp["normalize_mean"], dtype=x.dtype, device=x.device).view(-1, 1, 1)
     std = torch.tensor(pp["normalize_std"], dtype=x.dtype, device=x.device).view(-1, 1, 1)
     return (x * std + mean).clamp(0.0, 1.0)
+
+
+def sequence_from_bgr(crops_bgr: list[np.ndarray], cfg: Mapping) -> torch.Tensor:
+    """List of T BGR uint8 face crops -> normalised ``(T, 3, H, W)`` float tensor,
+    exactly as the evaluation dataloader prepares a clip."""
+    rgb = np.stack([cv2.cvtColor(c, cv2.COLOR_BGR2RGB) for c in crops_bgr])
+    x = torch.from_numpy(np.ascontiguousarray(rgb)).permute(0, 3, 1, 2)
+    return build_transforms(cfg, train=False)(x)

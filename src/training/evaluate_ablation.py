@@ -32,7 +32,7 @@ from torch.utils.data import DataLoader
 
 from src.data.dataset import FaceSequenceDataset
 from src.data.transforms import build_transforms
-from src.models.architectures import MODEL_LABELS, MODEL_NAMES, build_model, count_parameters
+from src.models.architectures import MODEL_LABELS, MODEL_NAMES, count_parameters, load_classifier
 from src.training.metrics import binary_metrics, bootstrap_ci
 from src.utils.config import ProjectPaths, get_paths, load_config
 from src.utils.io import get_logger, read_json, write_json
@@ -66,11 +66,7 @@ def _clean_axes(ax) -> None:
 # ---------------------------------------------------------------------------
 @torch.inference_mode()
 def evaluate_model(ckpt_path: Path, cfg: Mapping, paths: ProjectPaths, device: str, n_boot: int) -> dict:
-    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
-    meta = ckpt["meta"]
-    model = build_model(meta["model_name"], {"models": meta["models"]}, pretrained=False)
-    model.load_state_dict(ckpt["state_dict"])
-    model.to(device).eval()
+    model, meta = load_classifier(ckpt_path, device)
 
     ds = FaceSequenceDataset(paths.faces, "test", build_transforms(cfg, train=False), "sequence", meta["num_frames"])
     loader = DataLoader(ds, batch_size=1, shuffle=False, num_workers=0)

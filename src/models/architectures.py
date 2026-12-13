@@ -21,6 +21,7 @@ Frozen stages are kept in eval mode so their BatchNorm statistics stay fixed.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Mapping, Sequence
 
 import torch
@@ -129,14 +130,21 @@ class _VideoModel(nn.Module):
         f = self.encoder(x.flatten(0, 1))
         return self.feature_dropout(f.view(b, t, -1))
 
+    def classify(self, feats: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Temporal module + head on precomputed frame features ``(B, T, F)``."""
+        raise NotImplementedError
+
+    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
+        return self.classify(self.frame_features(x))
+
 
 class CNNOnly(_VideoModel):
     def __init__(self, encoder: FrameEncoder, hidden_dims: Sequence[int], dropout: float, feature_dropout: float):
         super().__init__(encoder, feature_dropout)
         self.head = mlp_head(encoder.out_dim, hidden_dims, dropout)
 
-    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
-        frame_logits = self.head(self.frame_features(x)).squeeze(-1)  # (B, T)
+    def classify(self, feats: torch.Tensor) -> dict[str, torch.Tensor]:
+        frame_logits = self.head(feats).squeeze(-1)  # (B, T)
         return {"logit": frame_logits.mean(dim=1), "frame_logits": frame_logits}
 
 
@@ -153,8 +161,8 @@ class CNNRNN(_VideoModel):
         self.dropout = nn.Dropout(dropout)
         self.head = mlp_head(out, hidden_dims, dropout)
 
-    def forward(self, x: torch.Tensor) -> dict[str, torch.Tensor]:
-        h, _ = self.rnn(self.frame_features(x))  # (B, T, 2H)
+    def classify(self, feats: torch.Tensor) -> dict[str, torch.Tensor]:
+        h, _ = self.rnn(feats)  # (B, T, 2H)
         ctx, w = self.attention(h)
         logit = self.head(self.dropout(self.norm(ctx))).squeeze(-1)
         return {"logit": logit, "attention": w}
@@ -185,6 +193,17 @@ def build_model(name: str, cfg: Mapping, pretrained: bool | None = None) -> nn.M
         return CNNOnly(encoder, **common)
     return CNNRNN(encoder, "lstm" if name == "cnn_bilstm" else "gru", int(r["hidden_size"]), int(r["num_layers"]),
                   bool(r["bidirectional"]), float(r["dropout"]), int(r.get("attention_dim", 128)), **common)
+
+
+def load_classifier(ckpt_path: str | Path, device: str = "cpu") -> tuple[nn.Module, dict]:
+    """Rebuild a trained classifier from ``classifier_<model>_best.pth`` (eval mode).
+    The architecture comes from the checkpoint's own config, so it never depends
+    on the current ``config.yaml``; ImageNet weights are not downloaded."""
+    ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+    meta = dict(ckpt["meta"])
+    model = build_model(meta["model_name"], {"models": meta["models"]}, pretrained=False)
+    model.load_state_dict(ckpt["state_dict"])
+    return model.to(device).eval(), meta
 
 
 def parameter_groups(model: nn.Module, lr: float, backbone_lr_mult: float, weight_decay: float) -> list[dict]:
