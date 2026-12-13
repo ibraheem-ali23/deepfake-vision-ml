@@ -1,0 +1,12 @@
+# Streamlit settings for `streamlit run app/streamlit_app.py` (run from the project root)
+[browser]
+gatherUsageStats = false          # no usage telemetry
+
+[server]
+address = "localhost"            # local only (also skips the public-IP lookup)
+maxUploadSize = 500               # MB
+fileWatcherType = "none"          # avoid scanning torch/torchvision modules on reload
+
+[theme]
+base = "light"
+primaryColor = "#257de0"

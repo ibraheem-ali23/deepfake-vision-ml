@@ -26,10 +26,11 @@ pycocotools>=2.0.7        # COCO mAP evaluation for Faster R-CNN
 scikit-learn>=1.4
 matplotlib>=3.8
 seaborn>=0.13
-grad-cam>=1.5             # pytorch-grad-cam
+grad-cam>=1.5             # pytorch-grad-cam (optional cross-check; src/explainability/gradcam.py is self-contained)
 
 # --- App ---
-streamlit>=1.32
+streamlit>=1.50            # segmented_control, width= sizing on images and charts
+altair>=5.4               # interactive timeline / region charts
 
 # --- Dev / tests ---
 pytest>=8.0
