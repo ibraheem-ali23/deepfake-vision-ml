@@ -1,0 +1,127 @@
+# =============================================================================
+# Spatiotemporal Deepfake Video Detection — central configuration
+# All paths are relative to the project root unless stated otherwise.
+# Data sub-paths are relative to `paths.data_root`.
+# =============================================================================
+
+project:
+  name: spatiotemporal-deepfake-detection
+  seed: 42
+  device: auto            # auto | cpu | cuda | cuda:0 | mps
+  deterministic: true     # cudnn.deterministic + torch.use_deterministic_algorithms(warn_only)
+  num_workers: 0          # DataLoader workers; 0 is the safe default on Windows
+
+paths:
+  data_root: data
+  # --- relative to data_root ---
+  raw: raw                        # expects raw/real/*.mp4 and raw/fake/*.mp4
+  splits: splits.json
+  frames: frames                  # full sampled frames  frames/<split>/<label>/<video_id>/
+  faces: faces                    # 224x224 face crops   faces/<split>/<label>/<video_id>/
+  detection_yolo: detection_yolo
+  detection_coco: detection_coco
+  # --- relative to project root ---
+  weights: models/weights
+  face_detector_weights: models/weights/face_detector
+  reports: reports
+  figures: reports/figures
+  metrics: reports/metrics
+
+data:
+  video_extensions: [".mp4", ".avi", ".mov", ".mkv", ".webm"]
+  classes: [real, fake]           # label index = position (real=0, fake=1)
+  split:
+    train: 0.70
+    val: 0.15
+    test: 0.15
+    # Optional: keep videos sharing an identity/source in the same split.
+    # A regex whose first capture group is the group key, applied to the file stem.
+    # FaceForensics++ example: "^(\\d{3})"  (000.mp4 and 000_003.mp4 -> group "000")
+    group_regex: null
+  frames_per_video: 16            # N uniformly sampled frames
+  max_frame_side: 1280            # downscale long side of saved frames (null = keep native)
+  jpeg_quality: 95
+
+face_detection:
+  backend: auto                   # auto | yunet | ssd | haar   (auto = first available in that order)
+  min_confidence: 0.6             # YuNet / SSD score threshold
+  haar_scale_factor: 1.1
+  haar_min_neighbors: 5
+  min_face_frac: 0.05             # ignore faces smaller than 5% of min(frame H, W)
+  crop_size: 224
+  crop_margin: 0.30               # expand box by 30% on each side before square crop
+  align_with_landmarks: true      # rotate to level eyes when the backend provides landmarks
+  # Frames where the detector misses are filled by temporal interpolation from
+  # neighbouring detections. If a video has no detection at all, a centre prior is used.
+  export_interpolated_boxes: true # include interpolated boxes in YOLO/COCO annotations
+  export_fallback_boxes: false    # include centre-prior boxes in YOLO/COCO annotations
+  link_mode: hardlink             # hardlink | copy  (how frames are placed into detection datasets)
+
+detection_classes:                # YOLO class index -> name. COCO category_id = index + 1
+  0: Real_Face
+  1: Fake_Face
+
+# ----------------------------------------------------------------------------
+# Later phases (placeholders, centralised here so every experiment is tracked)
+# ----------------------------------------------------------------------------
+preprocessing:
+  image_size: 224
+  normalize_mean: [0.485, 0.456, 0.406]   # ImageNet
+  normalize_std: [0.229, 0.224, 0.225]
+  augment:
+    hflip_p: 0.5
+    color_jitter: [0.2, 0.2, 0.2, 0.02]   # brightness, contrast, saturation, hue
+    random_resized_crop_scale: [0.85, 1.0]
+    gaussian_blur_p: 0.1
+    random_erasing_p: 0.0
+
+models:
+  cnn:
+    backbone: efficientnet_b0     # efficientnet_b0 | resnet18 | resnet50
+    pretrained: true
+    freeze_backbone_epochs: 1
+    feature_dim: 1280
+  rnn:
+    hidden_size: 256
+    num_layers: 2
+    bidirectional: true
+    dropout: 0.3
+  head:
+    hidden_dims: [256, 64]
+    dropout: 0.5
+
+training:
+  batch_size: 8
+  epochs: 25
+  optimizer: adamw
+  lr: 3.0e-4
+  weight_decay: 1.0e-4
+  scheduler: cosine
+  label_smoothing: 0.0
+  grad_clip_norm: 1.0
+  early_stopping_patience: 5
+  mixed_precision: true           # ignored on CPU
+
+detection:
+  yolo:
+    model: yolov8n.pt
+    imgsz: 640
+    epochs: 50
+    batch: 16
+  faster_rcnn:
+    backbone: fasterrcnn_resnet50_fpn_v2
+    epochs: 20
+    batch_size: 4
+    lr: 0.005
+
+# ----------------------------------------------------------------------------
+# Smoke test: tiny synthetic dataset, isolated under data/smoke so it can
+# never mix with real data.
+# ----------------------------------------------------------------------------
+smoke_test:
+  data_root: data/smoke
+  num_videos: 12                  # split evenly between real and fake
+  frames_per_clip: 48
+  fps: 24
+  width: 320
+  height: 240

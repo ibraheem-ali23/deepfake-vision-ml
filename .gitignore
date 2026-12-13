@@ -1,0 +1,82 @@
+# ----------------------------------------------------------------------------
+# Data — raw videos, extracted frames, crops, generated detection datasets
+# ----------------------------------------------------------------------------
+data/*
+!data/.gitkeep
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.webm
+
+# ----------------------------------------------------------------------------
+# Model weights / checkpoints / training runs
+# ----------------------------------------------------------------------------
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.caffemodel
+*.safetensors
+*.h5
+models/weights/*
+!models/weights/.gitkeep
+checkpoints/
+runs/
+lightning_logs/
+wandb/
+mlruns/
+
+# ----------------------------------------------------------------------------
+# Generated reports / previews / temporary artefacts
+# ----------------------------------------------------------------------------
+reports/metrics/*
+!reports/metrics/.gitkeep
+reports/figures/*
+!reports/figures/.gitkeep
+phase1_smoke_report.json
+phase1_data_report.json
+crops.jpg
+*.tmp
+*.part
+*.log
+tmp/
+scratch/
+
+# ----------------------------------------------------------------------------
+# Python
+# ----------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.ipynb_checkpoints/
+
+# ----------------------------------------------------------------------------
+# Environments & secrets
+# ----------------------------------------------------------------------------
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.*
+*.env
+.streamlit/secrets.toml
+
+# ----------------------------------------------------------------------------
+# OS / editors
+# ----------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.swp

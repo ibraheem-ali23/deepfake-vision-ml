@@ -1,0 +1,35 @@
+# Spatiotemporal Deepfake Video Detection — Python 3.10+
+#
+# GPU users: install the CUDA build of torch/torchvision FIRST, e.g.
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+# then `pip install -r requirements.txt` (pip will keep the CUDA build).
+
+# --- Core numerics / IO ---
+numpy>=1.26
+opencv-python>=4.9,<5     # video IO, Haar / DNN / YuNet face detectors
+                          # (<5: OpenCV 5 moved CascadeClassifier out of the main package)
+opencv-python-headless>=4.9,<5  # pulled in by grad-cam; pinned so both share one cv2 4.x build
+Pillow>=10.0
+PyYAML>=6.0
+tqdm>=4.66
+pandas>=2.1
+
+# --- Deep learning ---
+torch>=2.2
+torchvision>=0.17
+
+# --- Object detection (CV course) ---
+ultralytics>=8.1          # YOLOv8
+pycocotools>=2.0.7        # COCO mAP evaluation for Faster R-CNN
+
+# --- Metrics, plots, explainability ---
+scikit-learn>=1.4
+matplotlib>=3.8
+seaborn>=0.13
+grad-cam>=1.5             # pytorch-grad-cam
+
+# --- App ---
+streamlit>=1.32
+
+# --- Dev / tests ---
+pytest>=8.0
