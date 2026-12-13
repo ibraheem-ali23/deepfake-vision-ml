@@ -44,3 +44,21 @@ Only the primary (most consistent, largest) face is labelled.
 `yunet` (OpenCV zoo ONNX, landmarks) → `ssd` (ResNet-10 Caffe) → `haar` (bundled).
 `python -m src.data.face_detector --list` shows which are available;
 `--download` fetches YuNet + SSD into `models/weights/face_detector/`.
+
+## Public datasets: Celeb-DF v2 and DFDC
+
+`src/data/prepare_dataset.py` links a balanced, seeded sample of a public dataset into `raw/real` and `raw/fake`
+(symlinks, hardlinks or copies) and names each file `<group>__<stem>`:
+
+| Dataset | Real / fake folders | Group (kept in one split) |
+|---|---|---|
+| Celeb-DF v2 | `Celeb-real/`, `YouTube-real/` / `Celeb-synthesis/` | target identity (`id0_0000`, `id0_id16_0000` -> `id0`) |
+| DFDC | labels from every `metadata.json` | the original real video of each fake |
+| folders | `<src>/real`, `<src>/fake` | each video on its own |
+
+```powershell
+python -m src.data.prepare_dataset --dataset celebdf --src D:\datasets\Celeb-DF-v2 --max-per-class 300 --mode copy
+```
+
+With `data.split.group_regex: "^(.+?)__"` the split in `extract_frames.py` is made per group, so no identity or
+source video appears in two splits. `raw/prepare_manifest.json` records the source of every linked video.
