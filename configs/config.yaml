@@ -74,7 +74,10 @@ preprocessing:
     hflip_p: 0.5
     color_jitter: [0.2, 0.2, 0.2, 0.02]   # brightness, contrast, saturation, hue
     random_resized_crop_scale: [0.85, 1.0]
+    jpeg_p: 0.3                           # simulate re-compression (same quality for every frame)
+    jpeg_quality: [50, 95]
     gaussian_blur_p: 0.1
+    gaussian_blur_sigma: [0.1, 1.2]
     random_erasing_p: 0.0
 
 forensics:

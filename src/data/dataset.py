@@ -6,7 +6,10 @@
                        (frame-level CNN baseline; aggregate per ``video_id``
                        for video-level metrics).
 
-Samples are dicts ``{"x", "y", "video_id"}``; the default collate batches them.
+Samples are dicts ``{"x", "y", "video_id"}``; ``y`` is the binary label
+(0 = real, 1 = fake) as ``torch.long``; the default collate batches them, so a
+sequence batch is ``(B, T, 3, H, W)``. Train-split augmentation is applied to
+the whole sequence at once, so all T frames share the same random parameters.
 """
 
 from __future__ import annotations
@@ -102,6 +105,8 @@ def build_dataloaders(
 ) -> dict[str, DataLoader]:
     seed = int(cfg["project"]["seed"])
     bs = batch_size or int(cfg["training"]["batch_size"])
+    if num_frames is None:
+        num_frames = cfg["training"].get("num_frames")
     workers = int(cfg["project"].get("num_workers", 0))
     loaders: dict[str, DataLoader] = {}
     for split in SPLITS:
