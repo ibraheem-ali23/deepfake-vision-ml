@@ -20,8 +20,8 @@ src/data/                  Phase 1: split, frame extraction, auto-labelling, dat
   dataset.py               FaceSequenceDataset (sequence / frame mode) + DataLoaders
   forensics.py             Error Level Analysis + SRM high-pass residuals
 src/detection/             YOLOv8 + Faster R-CNN training, shared evaluator, comparison
-src/models/                CNN, Bi-LSTM, Bi-GRU, dense heads (Phase 3)
-src/training/              training loops, metrics, ablations
+src/models/architectures.py  cnn_only / cnn_bilstm / cnn_bigru on a shared backbone
+src/training/              classifier training, metrics, ablation evaluation
 src/explainability/        Grad-CAM
 src/pipeline/              end-to-end runners (run_data_pipeline.py)
 src/utils/                 config, seeding/device, Windows-safe IO
@@ -85,3 +85,18 @@ Drop `--smoke-test` for full GPU training (COCO-pretrained weights, AMP). Both
 detectors are scored by one shared evaluator on the same test split; results go
 to `reports/metrics/` and `reports/figures/`, weights to `checkpoints/`.
 Details: [docs/phase2_detection.md](docs/phase2_detection.md).
+
+## Phase 3 — Temporal ablation: CNN vs CNN + Bi-LSTM vs CNN + Bi-GRU
+
+```powershell
+python -m src.training.train_classifier --model cnn_only --smoke-test
+python -m src.training.train_classifier --model cnn_bilstm --smoke-test
+python -m src.training.train_classifier --model cnn_bigru --smoke-test
+python -m src.training.evaluate_ablation --smoke-test
+```
+
+The three models share the backbone (EfficientNet-B0 or ResNeXt50, partial
+fine-tuning), the MLP head and the training recipe; only the temporal module
+differs. The evaluation writes the ablation table, training curves, confusion
+matrices and a combined ROC plot.
+Details: [docs/phase3_temporal_ablation.md](docs/phase3_temporal_ablation.md).
