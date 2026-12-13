@@ -106,16 +106,30 @@ models:
     dropout: 0.5
 
 training:
+  num_frames: 16                  # T frames per video fed to the models
   batch_size: 8
   epochs: 25
   optimizer: adamw
-  lr: 3.0e-4
-  weight_decay: 1.0e-4
-  scheduler: cosine
-  label_smoothing: 0.0
+  lr: 3.0e-4                      # head / RNN learning rate
+  backbone_lr_mult: 0.1           # fine-tuned backbone stages use lr * this
+  weight_decay: 1.0e-2            # AdamW decoupled weight decay (not applied to norms / biases)
+  scheduler: cosine               # CosineAnnealingLR over the epochs
+  min_lr: 1.0e-6
   grad_clip_norm: 1.0
   early_stopping_patience: 5
-  mixed_precision: true           # ignored on CPU
+  monitor: val_auc                # early stopping / checkpoint metric: val_auc | val_loss | val_f1
+  threshold: 0.5                  # decision threshold on P(fake)
+  mixed_precision: true           # CUDA only
+  smoke:                          # --smoke-test overrides: CPU, random init, no downloads
+    device: cpu                   # (random init => full backbone is trained, no frozen warm-up)
+    epochs: 2
+    batch_size: 2
+    pretrained: false
+    early_stopping_patience: 2
+
+evaluation:
+  bootstrap_samples: 1000         # 95% bootstrap CIs for test metrics
+  models: [cnn_only, cnn_bilstm, cnn_bigru]
 
 detection:
   # Both detectors are scored by the same evaluator (src/detection/evaluation.py)
