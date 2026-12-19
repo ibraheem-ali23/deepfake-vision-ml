@@ -1,0 +1,198 @@
+project:
+  name: spatiotemporal-deepfake-detection
+  seed: 42
+  device: auto
+  deterministic: true
+  num_workers: 4
+paths:
+  data_root: data
+  raw: raw
+  splits: splits.json
+  frames: frames
+  faces: faces
+  detection_yolo: detection_yolo
+  detection_coco: detection_coco
+  weights: models/weights
+  face_detector_weights: models/weights/face_detector
+  checkpoints: checkpoints
+  runs: runs
+  reports: reports
+  figures: reports/figures
+  metrics: reports/metrics
+data:
+  video_extensions:
+  - .mp4
+  - .avi
+  - .mov
+  - .mkv
+  - .webm
+  classes:
+  - real
+  - fake
+  split:
+    train: 0.7
+    val: 0.15
+    test: 0.15
+    group_regex: ^(.+?)__
+  frames_per_video: 16
+  max_frame_side: 1280
+  jpeg_quality: 95
+face_detection:
+  backend: auto
+  min_confidence: 0.6
+  haar_scale_factor: 1.1
+  haar_min_neighbors: 5
+  min_face_frac: 0.05
+  crop_size: 224
+  crop_margin: 0.3
+  align_with_landmarks: true
+  export_interpolated_boxes: true
+  export_fallback_boxes: false
+  link_mode: hardlink
+detection_classes:
+  0: Real_Face
+  1: Fake_Face
+preprocessing:
+  image_size: 224
+  normalize_mean:
+  - 0.485
+  - 0.456
+  - 0.406
+  normalize_std:
+  - 0.229
+  - 0.224
+  - 0.225
+  augment:
+    hflip_p: 0.5
+    color_jitter:
+    - 0.2
+    - 0.2
+    - 0.2
+    - 0.02
+    random_resized_crop_scale:
+    - 0.85
+    - 1.0
+    jpeg_p: 0.3
+    jpeg_quality:
+    - 50
+    - 95
+    gaussian_blur_p: 0.1
+    gaussian_blur_sigma:
+    - 0.1
+    - 1.2
+    random_erasing_p: 0.0
+forensics:
+  ela_quality: 90
+  srm_kernel: square3x3
+  srm_truncate: null
+  samples_per_class: 4
+models:
+  cnn:
+    backbone: efficientnet_b0
+    pretrained: true
+    trainable_blocks: 3
+    freeze_backbone_epochs: 1
+    feature_dropout: 0.2
+  rnn:
+    hidden_size: 256
+    num_layers: 2
+    bidirectional: true
+    dropout: 0.3
+    attention_dim: 128
+  head:
+    hidden_dims:
+    - 256
+    - 64
+    dropout: 0.5
+training:
+  num_frames: 16
+  batch_size: 8
+  epochs: 12
+  optimizer: adamw
+  lr: 0.0003
+  backbone_lr_mult: 0.1
+  weight_decay: 0.01
+  scheduler: cosine
+  min_lr: 1.0e-06
+  grad_clip_norm: 1.0
+  early_stopping_patience: 4
+  monitor: val_auc
+  threshold: 0.5
+  mixed_precision: true
+  smoke:
+    device: cpu
+    epochs: 2
+    batch_size: 2
+    pretrained: false
+    early_stopping_patience: 2
+evaluation:
+  bootstrap_samples: 1000
+  models:
+  - cnn_only
+  - cnn_bilstm
+  - cnn_bigru
+detection:
+  eval_split: test
+  conf_threshold: 0.5
+  iou_threshold: 0.5
+  fps_warmup: 5
+  num_vis_samples: 6
+  yolo:
+    model: yolov8n.pt
+    imgsz: 640
+    epochs: 20
+    batch: 32
+    patience: 8
+    optimizer: auto
+    lr0: 0.01
+    weight_decay: 0.0005
+    amp: true
+    workers: 4
+    cache: false
+  faster_rcnn:
+    arch: fasterrcnn_mobilenet_v3_large_fpn
+    pretrained: true
+    min_size: 640
+    max_size: 1024
+    epochs: 8
+    batch_size: 4
+    lr: 0.01
+    momentum: 0.9
+    weight_decay: 0.0005
+    warmup_iters: 100
+    amp: true
+    grad_clip_norm: 10.0
+    patience: 3
+    model_kwargs: {}
+  smoke:
+    device: cpu
+    epochs: 1
+    batch: 2
+    imgsz: 320
+    pretrained: false
+    yolo_model: yolov8n.yaml
+    workers: 0
+    faster_rcnn_model_kwargs:
+      rpn_pre_nms_top_n_train: 300
+      rpn_post_nms_top_n_train: 300
+      rpn_pre_nms_top_n_test: 150
+      rpn_post_nms_top_n_test: 150
+      box_batch_size_per_image: 128
+inference:
+  default_detector: yolo
+  default_classifier: cnn_bilstm
+  output_dir: runs/inference
+  face_fallback: true
+  match_training_jpeg: true
+  gradcam_alpha: 0.55
+  max_video_height: 480
+  max_video_frames: 1800
+  video_codec: VP80
+  low_confidence: 0.65
+smoke_test:
+  data_root: data/smoke
+  num_videos: 12
+  frames_per_clip: 48
+  fps: 24
+  width: 320
+  height: 240
