@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> None:
         "ground_truth_iou": evaluate_against_ground_truth(paths),
         "dataloader": try_dataloader(cfg, paths),
     }
-    out = paths.metrics / ("phase1_smoke_report.json" if args.smoke_test else "phase1_data_report.json")
+    out = paths.outputs(args.smoke_test)[1] / ("phase1_smoke_report.json" if args.smoke_test else "phase1_data_report.json")
     write_json(out, report)
     print(json.dumps(report, indent=2))
     log.info("Phase 1 verification PASSED -> %s", out)
