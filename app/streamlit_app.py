@@ -8,12 +8,14 @@ Tab "Video analysis": upload a video or pick a sample, choose the face detector
 and temporal model in the sidebar, and get the verdict, a confidence gauge, a
 per-frame timeline, Grad-CAM and ELA views and the annotated video.
 Tab "Model Benchmarks": detector comparison and ablation results from reports/.
+
+Presentation (palettes, CSS, chart styling, HTML blocks) lives in ``ui_theme.py``.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -28,6 +30,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import streamlit as st  # noqa: E402
 
+from app import ui_theme as ui  # noqa: E402
 from src.models.architectures import MODEL_LABELS, MODEL_NAMES  # noqa: E402
 from src.pipeline.inference import (  # noqa: E402
     BOX_SOURCE_LABELS,
@@ -38,25 +41,15 @@ from src.pipeline.inference import (  # noqa: E402
 )
 from src.utils.config import get_paths, load_config  # noqa: E402
 
-FAKE, REAL = "#f47230", "#257de0"
-TEXT, MUTED, GRID = "#191919", "#666666", "#e6e6e6"
 VIDEO_TYPES = ["mp4", "avi", "mov", "mkv", "webm"]
+PREFERRED_CLASSIFIER = "cnn_bigru"  # best accuracy / F1 on the Celeb-DF v2 test split
+SHORT_BOX_SOURCE = {"detector": "detector", "interpolated": "interpolated", "face_detector": "classical",
+                    "center_prior": "centre prior"}
 
 st.set_page_config(page_title="Deepfake Video Analysis", layout="wide", initial_sidebar_state="expanded")
-st.html(
-    """<style>
-    .block-container {padding-top: 2.2rem; max-width: 1280px;}
-    h1, h2, h3 {font-weight: 600; letter-spacing: -0.01em;}
-    .verdict-card {border: 1px solid #e6e6e6; border-left: 6px solid var(--c); border-radius: 6px; padding: 18px 22px;}
-    .verdict-card .label {font-size: 0.8rem; color: #666666; text-transform: uppercase; letter-spacing: 0.06em;}
-    .verdict-card .verdict {font-size: 2.6rem; font-weight: 700; color: var(--c); line-height: 1.15;}
-    .verdict-card .sub {color: #444444; font-size: 0.92rem; margin-top: 4px;}
-    .chip {display: inline-block; font-size: 0.75rem; padding: 2px 8px; border-radius: 10px; margin-top: 10px;
-           background: #f2f2f2; color: #444444;}
-    .fact {font-size: 0.8rem; color: #666666; margin-bottom: 0;}
-    .fact-v {font-size: 1.05rem; color: #191919; margin-bottom: 10px;}
-    </style>"""
-)
+dark = st.session_state.get("dark_mode", True)
+P = ui.palette(dark)
+st.html(ui.page_css(P))
 
 
 # ---------------------------------------------------------------------------
@@ -81,12 +74,8 @@ def video_info(path: str) -> dict:
         cap.set(cv2.CAP_PROP_POS_FRAMES, info["frames"] // 2)
     ok, frame = cap.read()
     cap.release()
-    info["thumb"] = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) if ok else None
+    info["thumb"] = ui.img_uri(frame, width=min(frame.shape[1], 720), quality=82) if ok else ""
     return info
-
-
-def rgb(img_bgr: np.ndarray) -> np.ndarray:
-    return cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
 
 
 def save_upload(upload) -> Path:
@@ -100,64 +89,13 @@ def save_upload(upload) -> Path:
     return out
 
 
+def device_label(device: str) -> str:
+    return "CUDA" if str(device).startswith("cuda") else str(device).upper()
+
+
 # ---------------------------------------------------------------------------
-# Visual components
+# Charts
 # ---------------------------------------------------------------------------
-def styled(chart: alt.Chart) -> alt.Chart:
-    return (chart.configure_view(stroke=None)
-            .configure_axis(labelColor=MUTED, titleColor=MUTED, gridColor=GRID, domainColor="#cccccc",
-                            tickColor="#cccccc", labelFontSize=11, titleFontSize=11, titleFontWeight="normal")
-            .configure_legend(labelColor=MUTED, titleColor=MUTED, orient="top", labelFontSize=11, titleFontSize=11))
-
-
-def verdict_card(r: AnalysisResult) -> str:
-    c = FAKE if r.verdict == "FAKE" else REAL
-    chips = ""
-    if r.low_confidence:
-        chips += '<span class="chip">Low confidence</span> '
-    if r.smoke_checkpoints:
-        chips += '<span class="chip">Smoke-test models</span>'
-    return (f'<div class="verdict-card" style="--c:{c}"><div class="label">Verdict</div>'
-            f'<div class="verdict">{r.verdict}</div>'
-            f'<div class="sub">{MODEL_LABELS[r.classifier]} on faces from {DETECTORS[r.detector]}</div>{chips}</div>')
-
-
-def gauge_svg(prob_fake: float, threshold: float, verdict: str, confidence: float) -> str:
-    """Semicircle gauge of P(fake); the tick marks the decision threshold."""
-    cx, cy, rad, w = 120, 112, 92, 16
-
-    def pt(frac: float, r: float = rad):
-        a = np.pi * (1 - frac)
-        return cx + r * np.cos(a), cy - r * np.sin(a)
-
-    def arc(f0: float, f1: float) -> str:
-        (x0, y0), (x1, y1) = pt(f0), pt(f1)
-        return f"M {x0:.2f} {y0:.2f} A {rad} {rad} 0 0 1 {x1:.2f} {y1:.2f}"
-
-    color = FAKE if verdict == "FAKE" else REAL
-    p = float(np.clip(prob_fake, 0.0005, 0.9995))
-    (tx0, ty0), (tx1, ty1) = pt(threshold, rad - w / 2 - 6), pt(threshold, rad + w / 2 + 6)
-    svg = f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 150" width="480" height="300"
-  font-family="'Source Sans Pro', 'Segoe UI', Helvetica, Arial, sans-serif">
-  <path d="{arc(0, 1)}" stroke="{GRID}" stroke-width="{w}" fill="none" stroke-linecap="butt"/>
-  <path d="{arc(0, p)}" stroke="{color}" stroke-width="{w}" fill="none" stroke-linecap="butt"/>
-  <line x1="{tx0:.1f}" y1="{ty0:.1f}" x2="{tx1:.1f}" y2="{ty1:.1f}" stroke="{TEXT}" stroke-width="2"/>
-  <text x="{cx}" y="{cy - 18}" text-anchor="middle" font-size="30" font-weight="700" fill="{TEXT}">{100 * confidence:.1f}%</text>
-  <text x="{cx}" y="{cy + 2}" text-anchor="middle" font-size="11" fill="{MUTED}">confidence in {verdict}</text>
-  <text x="{cx - rad}" y="{cy + 22}" text-anchor="middle" font-size="10" fill="{MUTED}">REAL</text>
-  <text x="{cx + rad}" y="{cy + 22}" text-anchor="middle" font-size="10" fill="{MUTED}">FAKE</text>
-  <text x="{cx}" y="{cy + 34}" text-anchor="middle" font-size="10" fill="{MUTED}">P(fake) = {100 * prob_fake:.1f}%  |  threshold {100 * threshold:.0f}%</text>
-</svg>"""
-    # st.html sanitises inline SVG, so the gauge is embedded as an image
-    uri = "data:image/svg+xml;base64," + base64.b64encode(svg.encode("utf-8")).decode("ascii")
-    return (f'<div style="text-align:center"><img src="{uri}" style="width:100%;max-width:300px" '
-            f'alt="P(fake) {100 * prob_fake:.1f} percent, verdict {verdict}"></div>')
-
-
-def fact(label: str, value: str) -> str:
-    return f'<p class="fact">{label}</p><p class="fact-v">{value}</p>'
-
-
 TIMELINE_METRICS = {
     "influence": ("Influence on verdict", "Logit change (positive = towards FAKE)"),
     "frame_fake_prob": ("Per-frame P(fake)", "P(fake)"),
@@ -179,34 +117,39 @@ def timeline_chart(df: pd.DataFrame, metric: str, selected: int, threshold: floa
     if d["top_region"].notna().any():
         tooltip.append(alt.Tooltip("top_region:N", title="Grad-CAM focus"))
     x = alt.X("index:O", title="Sampled frame", axis=alt.Axis(labelAngle=0))
-    opacity = alt.condition(alt.datum.selected, alt.value(1.0), alt.value(0.55))
+    outline = alt.condition(alt.datum.selected, alt.value(P["text"]), alt.value("transparent"))
+    # colour only where it means FAKE / REAL; other scores stay neutral
     if metric == "influence":
         d["direction"] = np.where(d["influence"] >= 0, "towards FAKE", "towards REAL")
         color = alt.Color("direction:N", title=None,
-                          scale=alt.Scale(domain=["towards FAKE", "towards REAL"], range=[FAKE, REAL]))
+                          scale=alt.Scale(domain=["towards FAKE", "towards REAL"], range=[ui.FAKE, ui.REAL]))
+    elif metric == "frame_fake_prob":
+        d["side"] = np.where(d["frame_fake_prob"] >= threshold, "above threshold", "below threshold")
+        color = alt.Color("side:N", title=None,
+                          scale=alt.Scale(domain=["above threshold", "below threshold"], range=[ui.FAKE, ui.REAL]))
     else:
-        color = alt.value(REAL)
-    bars = alt.Chart(d).mark_bar(cornerRadiusEnd=2, size=22).encode(
-        x=x, y=alt.Y(f"{metric}:Q", title=title), color=color, opacity=opacity, tooltip=tooltip)
+        color = alt.value(P["muted"])
+    bars = alt.Chart(d).mark_bar(size=22, strokeWidth=1.5).encode(x=x, y=alt.Y(f"{metric}:Q", title=title), color=color,
+                                                                stroke=outline, tooltip=tooltip)
     layers = [bars]
     rule_y = 0.0 if metric == "influence" else (threshold if metric == "frame_fake_prob" else None)
     if rule_y is not None:
-        layers.append(alt.Chart(pd.DataFrame({"y": [rule_y]})).mark_rule(color="#9e9e9e", strokeDash=[4, 3])
+        layers.append(alt.Chart(pd.DataFrame({"y": [rule_y]})).mark_rule(color=P["muted"], strokeDash=[3, 3])
                       .encode(y="y:Q"))
-    return styled(alt.layer(*layers).properties(height=240))
+    return ui.style_chart(alt.layer(*layers).properties(height=230), P)
 
 
-def region_chart(regions: dict) -> alt.Chart:
+def region_chart(regions: dict, color: str) -> alt.Chart:
     d = pd.DataFrame([{"region": k, **v} for k, v in regions.items()])
     d["share_pct"] = 100 * d["share"]
     d["area_pct"] = 100 * d["area"]
-    return styled(alt.Chart(d).mark_bar(color=REAL, cornerRadiusEnd=2, size=16).encode(
+    return ui.style_chart(alt.Chart(d).mark_bar(color=color, size=14).encode(
         y=alt.Y("region:N", sort="-x", title=None),
         x=alt.X("share_pct:Q", title="Share of Grad-CAM activation (%)"),
         tooltip=[alt.Tooltip("region:N", title="Region"), alt.Tooltip("share_pct:Q", title="Share (%)", format=".1f"),
                  alt.Tooltip("area_pct:Q", title="Area of crop (%)", format=".1f"),
                  alt.Tooltip("relative_intensity:Q", title="Relative intensity", format=".2f")],
-    ).properties(height=230))
+    ).properties(height=230), P)
 
 
 # ---------------------------------------------------------------------------
@@ -218,7 +161,7 @@ has_full = any(full["detectors"].values()) and any(full["classifiers"].values())
 has_smoke = any(smoke["detectors"].values()) and any(smoke["classifiers"].values())
 
 with st.sidebar:
-    st.markdown("### Configuration")
+    st.html(ui.sidebar_label("01", "Model pipeline"))
     modes = [m for m, ok in (("Trained models", has_full), ("Smoke-test models", has_smoke)) if ok]
     if not modes:
         st.error("No checkpoints found. Train the detectors and classifiers first (see README).")
@@ -232,20 +175,29 @@ with st.sidebar:
     cls_opts = [k for k in MODEL_NAMES if avail["classifiers"][k]]
     inf = analyzer.cfg.get("inference", {})
     det_default = det_opts.index(inf.get("default_detector")) if inf.get("default_detector") in det_opts else 0
-    cls_default = cls_opts.index(inf.get("default_classifier")) if inf.get("default_classifier") in cls_opts else 0
+    preferred = PREFERRED_CLASSIFIER if PREFERRED_CLASSIFIER in cls_opts else inf.get("default_classifier")
+    cls_default = cls_opts.index(preferred) if preferred in cls_opts else 0
     detector = st.selectbox("Face detector", det_opts, index=det_default, format_func=DETECTORS.get)
     classifier = st.selectbox("Temporal model", cls_opts, index=cls_default, format_func=MODEL_LABELS.get)
-    st.markdown("### Views")
+
+    st.html(ui.sidebar_label("02", "Forensic overlays"))
     enable_gradcam = st.toggle("Grad-CAM", value=True, help="Where the CNN looked when making the decision.")
     enable_ela = st.toggle("Error level analysis", value=True, help="JPEG re-compression differences per crop.")
     make_video = st.toggle("Annotated video", value=True)
+
+    st.html(ui.sidebar_label("03", "Appearance"))
+    st.toggle("Dark mode", value=True, key="dark_mode", help="Forensic Darkroom (dark) or Archival Lab Paper (light).")
+
     missing = [DETECTORS[k] for k in DETECTORS if k not in det_opts] + [MODEL_LABELS[k] for k in MODEL_NAMES if k not in cls_opts]
     if missing:
         st.caption("Not trained yet: " + ", ".join(missing))
-    st.caption(f"Device: {analyzer.device}")
 
-st.title("Deepfake Video Analysis")
-st.caption("Face detection, a temporal CNN classifier, and Grad-CAM / ELA forensics on sampled video frames.")
+st.html(ui.header(
+    "Spatiotemporal Deepfake Detection",
+    "Face detection, a temporal CNN classifier and Grad-CAM / ELA forensics on sampled video frames.",
+    [("Detector", DETECTORS[detector], False), ("Temporal", MODEL_LABELS[classifier], False),
+     ("Weights", "Smoke test" if use_smoke else "Trained", use_smoke), ("Device", device_label(analyzer.device), False)],
+))
 if use_smoke:
     st.warning("Smoke-test models are selected. They were trained for two epochs on synthetic videos, so the "
                "verdicts demonstrate the pipeline but carry no real meaning.")
@@ -256,6 +208,7 @@ tab_analysis, tab_bench = st.tabs(["Video analysis", "Model Benchmarks"])
 # Tab 1 - analysis
 # ---------------------------------------------------------------------------
 with tab_analysis:
+    st.html(ui.section("01", "Evidence intake", "upload or held-out sample"))
     src_col, info_col = st.columns([3, 2], gap="large")
     with src_col:
         source = st.segmented_control("Source", ["Upload a video", "Sample video"], default="Sample video",
@@ -277,14 +230,14 @@ with tab_analysis:
                 video_path = Path(samples[pick]["path"])
                 if samples[pick]["split"] != "test":
                     st.caption("This video was used for training or validation; held-out test videos are listed first.")
-        run = st.button("Analyze video", type="primary", disabled=video_path is None)
+        run = st.button("Analyze video", type="primary", disabled=video_path is None, width="stretch")
     with info_col:
         if video_path is not None:
             vi = video_info(str(video_path))
-            if vi["thumb"] is not None:
-                st.image(vi["thumb"], width="stretch")
             dur = vi["frames"] / vi["fps"] if vi["fps"] else 0
-            st.caption(f"{video_path.name}  |  {vi['w']}x{vi['h']}  |  {vi['fps']:.1f} fps  |  {dur:.1f} s")
+            st.html(ui.preview(vi["thumb"], video_path.name, [
+                ("Resolution", f"{vi['w']}x{vi['h']}"), ("FPS", f"{vi['fps']:.1f}"),
+                ("Duration", ui.timestamp(dur)), ("Frames", f"{vi['frames']}")]))
 
     if run and video_path is not None:
         bar = st.progress(0.0, text="Starting")
@@ -301,100 +254,138 @@ with tab_analysis:
 
     res: AnalysisResult | None = st.session_state.get("result")
     if res is not None:
-        st.divider()
+        accent = ui.verdict_color(res.verdict)
+        st.html(ui.section("02", "Verdict", Path(res.video_path).name))
         if Path(res.video_path) != video_path or (res.detector, res.classifier) != (detector, classifier):
             st.caption(f"Showing the last analysis: {Path(res.video_path).name} with {MODEL_LABELS[res.classifier]} "
                        f"and {DETECTORS[res.detector]}. Press Analyze to update.")
-        c1, c2, c3 = st.columns([1.25, 1, 1], gap="large", vertical_alignment="center")
-        c1.html(verdict_card(res))
-        c2.html(gauge_svg(res.prob_fake, res.threshold, res.verdict, res.confidence))
-        srcs = ", ".join(f"{n} {BOX_SOURCE_LABELS.get(k, k)}" for k, n in res.face_sources.items())
-        c3.html(fact("Frames analysed", f"{res.num_frames} of {res.total_frames} ({res.duration_s:.1f} s at {res.fps:.0f} fps)")
-                + fact("Face boxes", srcs)
-                + fact("Processing time", f"{sum(res.timings_s.values()):.1f} s on {analyzer.device}"))
-        for note in res.notes:
-            if not note.startswith("Smoke-test"):
-                st.caption(note)
+        chips = (["Low confidence"] if res.low_confidence else []) + (["Smoke-test models"] if res.smoke_checkpoints else [])
+        n_det = res.face_sources.get("detector", 0)
+        others = " · ".join(f"{n} {SHORT_BOX_SOURCE.get(k, k)}" for k, n in res.face_sources.items() if k != "detector")
+        st.html(ui.dossier(
+            res.verdict, (MODEL_LABELS[res.classifier], DETECTORS[res.detector]), chips,
+            ui.gauge_svg(res.prob_fake, res.threshold, res.verdict, res.confidence, P),
+            [("P(fake)", f"{res.prob_fake:.4f}", ""), ("Decision threshold", f"{res.threshold:.2f}", ""),
+             ("Frames analysed", f"{res.num_frames}", f"of {res.total_frames}"),
+             ("Detected boxes", f"{n_det}/{res.num_frames}", others),
+             ("Elapsed", f"{sum(res.timings_s.values()):.1f} s", device_label(analyzer.device)),
+             ("Clip", ui.timestamp(res.duration_s), f"{res.fps:.0f} fps")],
+            [n for n in res.notes if not n.startswith("Smoke-test")],
+        ))
 
         df = res.timeline()
-        st.subheader("Frame timeline")
-        metrics = [m for m in TIMELINE_METRICS if m in df and df[m].notna().any()]
-        metric = st.segmented_control("Score", metrics, default=metrics[0], required=True,
-                                      format_func=lambda m: TIMELINE_METRICS[m][0], label_visibility="collapsed")
-        sel = st.session_state.get("frame", 0)
-        st.altair_chart(timeline_chart(df, metric, sel, res.threshold), width="stretch", theme=None)
-        sel = st.select_slider("Inspect frame", options=list(range(res.num_frames)), key="frame",
-                               format_func=lambda k: f"{k}  (t = {df.loc[k, 'time_s']:.2f} s)")
+        st.html(ui.section("03", "Frame timeline", f"{res.num_frames} sampled frames"))
+        with st.container(key="panel_timeline"):
+            metrics = [m for m in TIMELINE_METRICS if m in df and df[m].notna().any()]
+            metric = st.segmented_control("Score", metrics, default=metrics[0], required=True,
+                                          format_func=lambda m: TIMELINE_METRICS[m][0], label_visibility="collapsed")
+            sel = st.session_state.get("frame", 0)
+            st.altair_chart(timeline_chart(df, metric, sel, res.threshold), width="stretch", theme=None)
+            sel = st.select_slider("Inspect frame", options=list(range(res.num_frames)), key="frame",
+                                   format_func=lambda k: f"{k:02d}  ·  {ui.timestamp(df.loc[k, 'time_s'])}")
 
         row = df.loc[sel]
-        views = [("Face crop", rgb(res.crops[sel]))]
+        st.html(ui.section("04", "Frame inspector", f"frame {sel:02d} · {ui.timestamp(row['time_s'])}"))
+        views = [("Face crop", ui.img_uri(res.crops[sel]))]
         if res.gradcam is not None:
-            views.append(("Grad-CAM", rgb(res.gradcam[sel])))
+            views.append(("Grad-CAM", ui.img_uri(res.gradcam[sel])))
         if res.ela is not None:
-            views.append(("Error level analysis", rgb(res.ela[sel])))
-        cols = st.columns([1] * len(views) + [1.2], gap="medium")
-        for col, (title, img) in zip(cols, views):
-            col.image(img, caption=title, width="stretch")
-        details = fact("Video frame", f"{int(row['frame_index'])}  (t = {row['time_s']:.2f} s)")
-        details += fact("Face box", BOX_SOURCE_LABELS.get(row["box_source"], row["box_source"]))
-        details += fact("Influence on verdict", f"{row['influence']:+.4f} ({'towards FAKE' if row['influence'] >= 0 else 'towards REAL'})")
+            views.append(("Error level", ui.img_uri(res.ela[sel])))
+        influence = float(row["influence"])
+        readouts = [("Frame #", f"{sel:02d} / {res.num_frames:02d}", None),
+                    ("Video frame", f"{int(row['frame_index'])}", None),
+                    ("Timestamp", ui.timestamp(row["time_s"]), None),
+                    ("Logit Δ", f"{influence:+.4f} {'FAKE' if influence >= 0 else 'REAL'}", ui.FAKE if influence >= 0 else ui.REAL)]
         if pd.notna(row.get("attention")):
-            details += fact("Temporal attention", f"{row['attention']:.3f}")
+            readouts.append(("Attention", f"{row['attention']:.4f}", None))
         if pd.notna(row.get("frame_fake_prob")):
-            details += fact("Frame P(fake)", f"{row['frame_fake_prob']:.3f}")
+            fp = float(row["frame_fake_prob"])
+            readouts.append(("Frame P(fake)", f"{fp:.4f}", ui.FAKE if fp >= res.threshold else ui.REAL))
         if pd.notna(row.get("top_region")):
-            details += fact("Grad-CAM focus", str(row["top_region"]))
-        cols[-1].html(details)
+            readouts.append(("Focus region", str(row["top_region"]), None))
+        readouts.append(("Face box", BOX_SOURCE_LABELS.get(row["box_source"], row["box_source"]), None))
+        st.html(ui.inspector(views, f"#{sel:02d}", readouts))
 
-        if res.gradcam is not None or res.ela is not None:
-            st.subheader("Visual forensics gallery")
-            order_by = st.segmented_control("Order", ["Time", "Influence on verdict"], default="Time", required=True,
-                                            label_visibility="collapsed")
-            idx = list(range(res.num_frames))
-            if order_by != "Time":
-                idx = sorted(idx, key=lambda k: -abs(df.loc[k, "influence"]))
-            per_row = 8
-            for start in range(0, len(idx), per_row):
-                chunk = idx[start:start + per_row]
-                rows = [("Face", res.crops)] + ([("Grad-CAM", res.gradcam)] if res.gradcam is not None else []) \
-                    + ([("ELA", res.ela)] if res.ela is not None else [])
-                for name, imgs in rows:
-                    gcols = st.columns(per_row, gap="small")
-                    for gc, k in zip(gcols, chunk):
-                        gc.image(rgb(imgs[k]), caption=f"{name} {k}" if name == "Face" else None, width="stretch")
+        st.html(ui.section("05", "Contact sheet", "bar above each frame: influence on the verdict"))
+        order_by = st.segmented_control("Order", ["Time", "Influence on verdict"], default="Time", required=True,
+                                        label_visibility="collapsed")
+        idx = list(range(res.num_frames))
+        if order_by != "Time":
+            idx = sorted(idx, key=lambda k: -abs(df.loc[k, "influence"]))
+        peak = max(float(df["influence"].abs().max()), 1e-9)
+        ticks = {k: (ui.FAKE if df.loc[k, "influence"] >= 0 else ui.REAL, abs(float(df.loc[k, "influence"])) / peak)
+                 for k in idx}
+        strips = [("Face", [ui.img_uri(c, width=128, quality=80) for c in res.crops])]
+        if res.gradcam is not None:
+            strips.append(("Grad-CAM", [ui.img_uri(c, width=128, quality=80) for c in res.gradcam]))
+        if res.ela is not None:
+            strips.append(("ELA", [ui.img_uri(c, width=128, quality=80) for c in res.ela]))
+        st.html(ui.filmstrip(strips, idx, ticks, sel))
 
         if res.regions:
-            r1, r2 = st.columns([3, 2], gap="large")
-            with r1:
-                st.subheader("Where the model looked")
-                st.altair_chart(region_chart(res.regions), width="stretch", theme=None)
-            with r2:
-                st.markdown("&nbsp;")
-                st.caption("Grad-CAM activation summed over all sampled frames and split by facial region. "
-                           "Regions come from a fixed template of the aligned face crop (eyes, nose, mouth, "
-                           "jawline, the face boundary where blending seams sit, and the background); they are "
-                           "approximate and do not use facial landmarks.")
+            st.html(ui.section("06", "Where the model looked", f"Grad-CAM explaining {res.verdict}"))
+            with st.container(key="panel_regions"):
+                r1, r2 = st.columns([3, 2], gap="large")
+                r1.altair_chart(region_chart(res.regions, accent), width="stretch", theme=None)
+                r2.html('<p class="fss-note">Grad-CAM activation summed over all sampled frames and split by facial '
+                        'region. Regions come from a fixed template of the aligned face crop (eyes, nose, mouth, '
+                        'jawline, the face boundary where blending seams sit, and the background); they are '
+                        'approximate and do not use facial landmarks.</p>')
 
-        st.subheader("Annotated video")
-        v1, v2 = st.columns([3, 1], gap="large")
-        if res.annotated_video and Path(res.annotated_video).is_file():
-            vid = Path(res.annotated_video)
-            mime = "video/webm" if vid.suffix == ".webm" else "video/mp4"
-            v1.video(vid.read_bytes(), format=mime)
-            v2.download_button("Download annotated video", vid.read_bytes(), file_name=f"{Path(res.video_path).stem}_annotated{vid.suffix}",
-                               mime=mime, width="stretch")
-        else:
-            v1.caption("Annotated video was not rendered (enable it in the sidebar).")
-        out = Path(res.output_dir)
-        v2.download_button("Download frame scores (CSV)", (out / "frames.csv").read_bytes(), file_name="frames.csv",
-                           mime="text/csv", width="stretch")
-        v2.download_button("Download full result (JSON)", (out / "result.json").read_bytes(), file_name="result.json",
-                           mime="application/json", width="stretch")
-        v2.caption(f"Saved to {out.relative_to(analyzer.paths.root).as_posix() if out.is_relative_to(analyzer.paths.root) else out}")
+        st.html(ui.section("07", "Annotated video and exports"))
+        with st.container(key="panel_video"):
+            v1, v2 = st.columns([3, 1], gap="large")
+            if res.annotated_video and Path(res.annotated_video).is_file():
+                vid = Path(res.annotated_video)
+                mime = "video/webm" if vid.suffix == ".webm" else "video/mp4"
+                v1.video(vid.read_bytes(), format=mime)
+                v2.download_button("Download annotated video", vid.read_bytes(), file_name=f"{Path(res.video_path).stem}_annotated{vid.suffix}",
+                                   mime=mime, width="stretch")
+            else:
+                v1.caption("Annotated video was not rendered (enable it in the sidebar).")
+            out = Path(res.output_dir)
+            v2.download_button("Download frame scores (CSV)", (out / "frames.csv").read_bytes(), file_name="frames.csv",
+                               mime="text/csv", width="stretch")
+            v2.download_button("Download full result (JSON)", (out / "result.json").read_bytes(), file_name="result.json",
+                               mime="application/json", width="stretch")
+            v2.caption(f"Saved to {out.relative_to(analyzer.paths.root).as_posix() if out.is_relative_to(analyzer.paths.root) else out}")
 
 # ---------------------------------------------------------------------------
 # Tab 2 - benchmarks
 # ---------------------------------------------------------------------------
+DETECTOR_BETTER = {"mAP@0.5": "max", "mAP@0.5:0.95": "max", "Precision": "max", "Recall": "max", "F1": "max",
+                   "Mean IoU": "max", "FPS": "max", "Latency (ms)": "min", "Params (M)": "min",
+                   "Size (MB, fp32)": "min", "Checkpoint (MB)": "min"}
+ABLATION_BETTER = {"Accuracy": "max", "Precision": "max", "Recall": "max", "F1": "max", "ROC-AUC": "max",
+                   "PR-AUC": "max", "Balanced acc.": "max", "Best val (val_auc)": "max", "Params (M)": "min",
+                   "Inference (ms/video)": "min"}
+
+
+def benchmark_kpis(det: pd.DataFrame | None, abl: pd.DataFrame | None, forensics: dict | None) -> list[dict]:
+    """Headline numbers for the KPI cards, read from the report files."""
+    cards = []
+    if det is not None and len(det) >= 2:
+        for col, label in (("mAP@0.5", "Detection · mAP@0.5"), ("Mean IoU", "Localisation · mean IoU")):
+            ranked = det.sort_values(col, ascending=False)
+            top, other = ranked.iloc[0], ranked.iloc[1]
+            cards.append({"label": label, "value": f"{top[col]:.3f}", "who": top["Model"],
+                          "vs": f"vs {other[col]:.3f} {other['Model']} · Δ {top[col] - other[col]:+.3f}"})
+    if abl is not None and len(abl):
+        top = abl.sort_values("Accuracy", ascending=False).iloc[0]
+        best_auc = abl.sort_values("ROC-AUC", ascending=False).iloc[0]
+        vs = f"ROC-AUC {top['ROC-AUC']:.3f}"
+        if best_auc["Model"] != top["Model"]:
+            vs += f" · top AUC {best_auc['ROC-AUC']:.3f} {best_auc['Model']}"
+        cards.append({"label": "Temporal · best accuracy", "value": f"{top['Accuracy']:.3f}", "who": top["Model"], "vs": vs})
+    if forensics and {"real", "fake"} <= set(forensics.get("per_class_mean", {})):
+        m = forensics["per_class_mean"]
+        srm = m["fake"]["srm_rms"] / m["real"]["srm_rms"] - 1
+        ela = m["fake"]["ela_mean"] / m["real"]["ela_mean"] - 1
+        cards.append({"label": "Forensics · fake vs real", "value": f"{100 * srm:+.0f}%", "unit": "SRM",
+                      "who": "Noise residual separation", "vs": f"vs ELA {100 * ela:+.0f}% · mean over test crops"})
+    return cards
+
+
 with tab_bench:
     paths = get_paths(load_config())
     sets = {"Trained models": (paths.metrics, paths.figures, ""), "Smoke-test models": (paths.metrics / "smoke", paths.figures / "smoke", " --smoke-test")}
@@ -408,41 +399,50 @@ with tab_bench:
         if which == "Smoke-test models":
             st.caption("Smoke-test results: 1-2 epochs on 12 synthetic videos. They show that every stage runs; "
                        "the numbers do not reflect model quality.")
+        det_csv, abl_csv, for_json = mdir / "detector_comparison.csv", mdir / "ablation_summary.csv", mdir / "forensics_summary.json"
+        det_df = pd.read_csv(det_csv) if det_csv.is_file() else None
+        abl_df = pd.read_csv(abl_csv) if abl_csv.is_file() else None
+        forensics = json.loads(for_json.read_text(encoding="utf-8")) if for_json.is_file() else None
+        cards = benchmark_kpis(det_df, abl_df, forensics)
+        if cards:
+            st.html(ui.kpi_cards(cards))
 
-        def show_image(name: str, caption: str | None = None, cmd: str | None = None, col=None) -> None:
+        fig_no = iter(range(1, 100))
+
+        def show_figure(name: str, title: str, cmd: str | None = None, col=None) -> None:
             target = col or st
             p = fdir / name
             if p.is_file():
-                target.image(str(p), caption=caption, width="stretch")
+                with target.container(key=f"fig_{Path(name).stem}"):
+                    st.html(ui.figure_caption(f"{next(fig_no):02d}", title))
+                    st.image(str(p), width="stretch")
             elif cmd:
                 target.caption(f"{name} not found - run `{cmd}{flag}`.")
 
-        st.subheader("Face detection: YOLOv8 vs Faster R-CNN")
-        det_csv = mdir / "detector_comparison.csv"
-        if det_csv.is_file():
-            st.dataframe(pd.read_csv(det_csv), hide_index=True, width="stretch")
+        st.html(ui.section("A", "Face detection", "YOLOv8n vs Faster R-CNN · test split"))
+        if det_df is not None:
+            st.html(ui.table(pd.read_csv(det_csv, dtype=str, keep_default_na=False), DETECTOR_BETTER, text_cols=("Model", "Architecture", "Device")))
         else:
             st.caption(f"detector_comparison.csv not found - run `python -m src.detection.compare_detectors{flag}`.")
-        show_image("yolo_vs_faster_rcnn.png", cmd="python -m src.detection.compare_detectors")
+        show_figure("yolo_vs_faster_rcnn.png", "Quality, speed and size", cmd="python -m src.detection.compare_detectors")
         if (fdir / "detector_samples.png").is_file():
             with st.expander("Sample test predictions"):
-                show_image("detector_samples.png")
+                show_figure("detector_samples.png", "Ground truth (dashed) and predictions on test frames")
 
-        st.subheader("Temporal ablation: CNN vs CNN + Bi-LSTM vs CNN + Bi-GRU")
-        abl_csv = mdir / "ablation_summary.csv"
-        if abl_csv.is_file():
-            st.dataframe(pd.read_csv(abl_csv), hide_index=True, width="stretch")
+        st.html(ui.section("B", "Temporal ablation", "CNN vs CNN + Bi-LSTM vs CNN + Bi-GRU"))
+        if abl_df is not None:
+            st.html(ui.table(pd.read_csv(abl_csv, dtype=str, keep_default_na=False), ABLATION_BETTER, text_cols=("Model", "Backbone")))
         else:
             st.caption(f"ablation_summary.csv not found - run `python -m src.training.evaluate_ablation{flag}`.")
-        show_image("training_curves.png", "Training and validation curves", "python -m src.training.evaluate_ablation")
-        a, b = st.columns(2, gap="large")
-        show_image("roc_curves.png", "ROC curves on the test set", col=a)
-        show_image("confusion_matrices.png", "Confusion matrices on the test set", col=b)
+        show_figure("training_curves.png", "Training and validation curves", "python -m src.training.evaluate_ablation")
+        a, b = st.columns(2, gap="medium")
+        show_figure("roc_curves.png", "ROC curves on the test set", col=a)
+        show_figure("confusion_matrices.png", "Confusion matrices on the test set", col=b)
 
         extra = sorted(fdir.glob("gradcam_*.png"))
         if extra or (fdir / "forensics_ela_srm.png").is_file():
-            st.subheader("Explainability and forensics")
+            st.html(ui.section("C", "Explainability and forensics", "held-out test videos"))
             for p in extra:
                 name = p.stem.replace("gradcam_", "")
-                st.image(str(p), caption=f"Grad-CAM on test videos - {MODEL_LABELS.get(name, name)}", width="stretch")
-            show_image("forensics_ela_srm.png", "Error level analysis and SRM residuals")
+                show_figure(p.name, f"Grad-CAM on test videos · {MODEL_LABELS.get(name, name)}")
+            show_figure("forensics_ela_srm.png", "Error level analysis and SRM residuals")
