@@ -27,8 +27,8 @@ video ──► 16 frames (uniform) ──► face detector ──► 224×224 f
 ```
 
 1. **Data.** Videos are split into train / validation / test *before* any frame is extracted. Splits are made
-   per video, or per identity / source video for Celeb-DF and DFDC, so the same face never appears in two
-   splits. Sixteen frames are sampled per video. A classical face detector labels them, which produces face
+   per video, or per target identity (Celeb-DF) / original video (DFDC), so no video and no target identity
+   appears in two splits. Sixteen frames are sampled per video. A classical face detector labels them, which produces face
    crops plus YOLO and COCO detection datasets from the same split.
 2. **Detection.** YOLOv8n and Faster R-CNN (MobileNetV3-FPN) are trained on those labels to find
    `Real_Face` / `Fake_Face` boxes. One shared evaluator scores both.
@@ -36,6 +36,50 @@ video ──► 16 frames (uniform) ──► face detector ──► 224×224 f
    temporal part differs: averaging frame scores, a Bi-LSTM, or a Bi-GRU with attention.
 4. **Explanation and demo.** `DeepfakeAnalyzer` runs the whole chain on any video. The Streamlit dashboard
    shows the verdict, a frame timeline, Grad-CAM and ELA views, an annotated video and the benchmark results.
+
+## Results on Celeb-DF v2
+
+One run on a free Kaggle GPU with the [training notebook](notebooks/train_on_gpu.ipynb):
+
+* **Data.** 300 real and 300 fake videos sampled from Celeb-DF v2 (890 real and 5,639 fake available),
+  seed 42.
+* **Split.** Grouped into 163 target-identity groups and split 417 / 94 / 89 videos (train / val / test).
+* **Pretrained weights and training.** All models start from ImageNet or COCO weights. Training took about
+  1 h 42 min:
+
+  | Model | Training time |
+  |---|---|
+  | YOLOv8 | 17 min |
+  | Faster R-CNN | 64 min |
+  | Each classifier | about 7 min |
+
+**Face detection** (test split, 1,424 frames; FPS measured on the Kaggle GPU):
+
+| Model | mAP@0.5 | mAP@0.5:0.95 | F1 | Mean IoU | FPS | Params (M) |
+|---|---|---|---|---|---|---|
+| YOLOv8n | 0.747 | 0.664 | 0.791 | 0.933 | 104.3 | 3.14 |
+| Faster R-CNN (MobileNetV3-FPN) | **0.968** | **0.855** | **0.904** | 0.931 | 39.0 | 18.96 |
+
+**Video classification** (89 held-out test videos, 48 real and 41 fake; 95 % bootstrap CI for ROC-AUC):
+
+| Model | Accuracy | F1 | ROC-AUC | ROC-AUC 95% CI | Params (M) |
+|---|---|---|---|---|---|
+| CNN only | 0.820 | 0.778 | **0.911** | [0.841, 0.962] | 4.35 |
+| CNN + Bi-LSTM | 0.775 | 0.762 | 0.898 | [0.825, 0.954] | 8.95 |
+| CNN + Bi-GRU | **0.831** | **0.805** | 0.890 | [0.814, 0.953] | 7.77 |
+
+**What the numbers say:**
+* **Localisation vs class.** Both detectors place the box equally well (mean IoU 0.93). The gap is in the
+  real/fake class: YOLOv8 reaches an AP@0.5 of 0.63 on `Fake_Face`, Faster R-CNN 0.98. YOLOv8 is 2.7x faster
+  with 6x fewer parameters.
+* **Temporal models vs CNN only.** The Bi-GRU has the best accuracy and F1, but CNN only has the best ROC-AUC
+  and the three confidence intervals overlap almost completely. This test set cannot separate the temporal
+  models from the frame-averaging baseline.
+* **Overfitting.** By the last epoch all three classifiers reach a train ROC-AUC of about 0.97, against a best validation ROC-AUC
+  of 0.78–0.82.
+
+Full tables: `reports/metrics/detector_comparison.md` and `reports/metrics/ablation_summary.md`. Figures are in
+`reports/figures/` and in the dashboard's Model Benchmarks tab.
 
 ## Repository layout
 
@@ -50,7 +94,7 @@ src/explainability/          Grad-CAM with facial-region attribution
 src/pipeline/                data pipeline runner and DeepfakeAnalyzer (end-to-end inference)
 app/streamlit_app.py         dashboard
 notebooks/train_on_gpu.ipynb full training run on Kaggle or Colab
-tests/                       pytest suite (runs on CPU in about two minutes)
+tests/                       pytest suite (runs on CPU in two to three minutes)
 docs/                        per-phase notes and the two course guides
 ```
 
@@ -100,7 +144,8 @@ detects deepfakes.
 Use [notebooks/train_on_gpu.ipynb](notebooks/train_on_gpu.ipynb) on a free Kaggle or Colab GPU:
 
 1. Attach Celeb-DF v2 or DFDC.
-2. Set `MAX_VIDEOS_PER_CLASS` (300 per class is planned to fit in about 1–1.5 hours on a T4).
+2. Set `MAX_VIDEOS_PER_CLASS`. With 300 per class, training took about 1 h 42 min on Kaggle, plus frame
+   extraction and evaluation.
 3. Run all cells.
 4. Download `deepfake_results.zip` and unzip it into this folder:
 
@@ -163,6 +208,12 @@ The suite builds a small synthetic project in a temporary folder. It checks:
   annotation, so detection mAP measures agreement with that labeller.
 * **Real/fake labels are per video.** Every face box inherits the video's label. A detector therefore learns
   the real/fake distinction only indirectly; the temporal classifiers do the actual verdict.
+* **Swapped-in faces are not grouped.** The split keeps each target identity in one split, but the face
+  swapped into a fake belongs to a second person who can appear in another split. In the Celeb-DF run, 64 of
+  the 89 test videos involve an identity that also occurs in training (see
+  [docs/phase1_data_pipeline.md](docs/phase1_data_pipeline.md)).
+* **Small test set.** 89 test videos give ROC-AUC confidence intervals about 0.13 wide, too wide to rank the
+  three classifiers.
 * **Generalisation is not guaranteed.** Results on one dataset (e.g. Celeb-DF) do not carry over to other
   manipulation methods without cross-dataset testing.
 * **Facial regions are approximate.** The Grad-CAM regions come from a fixed template of the aligned crop,

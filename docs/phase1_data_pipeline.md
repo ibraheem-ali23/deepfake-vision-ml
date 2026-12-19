@@ -60,5 +60,14 @@ Only the primary (most consistent, largest) face is labelled.
 python -m src.data.prepare_dataset --dataset celebdf --src D:\datasets\Celeb-DF-v2 --max-per-class 300 --mode copy
 ```
 
-With `data.split.group_regex: "^(.+?)__"` the split in `extract_frames.py` is made per group, so no identity or
-source video appears in two splits. `raw/prepare_manifest.json` records the source of every linked video.
+With `data.split.group_regex: "^(.+?)__"` the split in `extract_frames.py` is made per group: every video of a
+Celeb-DF target identity (its real clips and the fakes made from them), or a DFDC original and its fakes, stays
+in one split. `raw/prepare_manifest.json` records the source of every linked video.
+
+**What the group split does not cover.** A fake also contains a second person: the face that was swapped in
+(`id16` in `id0_id16_0000`). That person can belong to a different group, so the same face can appear in a
+training fake and in a test video. In the Kaggle Celeb-DF run, 40 of the 59 identities occur in more than one
+split, and 64 of the 89 test videos involve an identity that also occurs in training. The split is therefore
+leakage-free per video and per target identity, not per face. A split per face would have to keep connected
+identities (target and swapped-in) together, but in this sample the 59 identities form only 8 connected
+groups and the largest holds 307 of the 496 Celeb-DF videos, so a 70/15/15 split per face is not possible.

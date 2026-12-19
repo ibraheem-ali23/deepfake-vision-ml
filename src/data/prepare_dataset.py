@@ -15,7 +15,8 @@ public dataset into that layout:
 
 Each link is named ``<group>__<stem><ext>``. Setting
 ``data.split.group_regex: "^(.+?)__"`` makes ``extract_frames.py`` split by
-group, so identities or source videos never cross train/val/test.
+group, so a target identity or source video never crosses train/val/test.
+The face swapped into a fake is a second identity and is not grouped.
 
 ``--max-per-class`` samples a fixed number of videos per class (seeded), so a
 full run fits a free GPU session.
@@ -203,7 +204,7 @@ def main(argv: list[str] | None = None) -> None:
                 args.force, cfg["data"]["video_extensions"])
     print(json.dumps({k: v for k, v in s.items() if k != "videos"}, indent=2))
     if cfg["data"]["split"].get("group_regex") != GROUP_REGEX:
-        print(f'\nSet data.split.group_regex: "{GROUP_REGEX}" so splits are made per group (no identity leakage).')
+        print(f'\nSet data.split.group_regex: "{GROUP_REGEX}" so splits are made per group.')
 
 
 if __name__ == "__main__":
