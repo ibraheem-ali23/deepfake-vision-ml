@@ -7,6 +7,19 @@ address = "localhost"            # local only (also skips the public-IP lookup)
 maxUploadSize = 500               # MB
 fileWatcherType = "none"          # avoid scanning torch/torchvision modules on reload
 
+# Native widgets start in the dark "Forensic Darkroom" palette; app/ui_theme.py
+# re-skins the page when the sidebar switches to light mode.
 [theme]
-base = "light"
-primaryColor = "#257de0"
+base = "dark"
+primaryColor = "#8D99AE"
+backgroundColor = "#0B0D11"
+secondaryBackgroundColor = "#1A202B"
+textColor = "#F1F4F8"
+borderColor = "#262E3D"
+baseRadius = "small"
+buttonRadius = "small"
+headingFont = "serif"
+codeFont = "monospace"
+
+[theme.sidebar]
+backgroundColor = "#13171F"
